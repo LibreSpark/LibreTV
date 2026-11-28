@@ -95,11 +95,12 @@ describe('parseDetail', () => {
     const data = {
       list: [{
         vod_id: 1, vod_name: '三体', vod_content: '科幻剧',
-        vod_play_url: '第1集$https://cdn/1.m3u8#第2集$https://cdn/2.m3u8',
+        vod_play_url: '2025-03-01期$https://cdn/1.m3u8#2025-03-08期$https://cdn/2.m3u8',
       }],
     };
     const detail = parseDetail(data, source);
     expect(detail.episodes).toHaveLength(2);
+    expect(detail.episodeTitles).toEqual(['2025-03-01期', '2025-03-08期']);
     expect(detail.videoInfo.title).toBe('三体');
     expect(detail.videoInfo.sourceName).toBe('测试源');
   });
@@ -108,6 +109,7 @@ describe('parseDetail', () => {
     const data = { list: [{ vod_name: 'X', vod_content: '$https://cdn/fall.m3u8' }] };
     const detail = parseDetail(data, source);
     expect(detail.episodes).toEqual(['https://cdn/fall.m3u8']);
+    expect(detail.episodeTitles).toEqual([]);
   });
 
   it('空列表抛错', () => {

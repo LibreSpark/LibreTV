@@ -473,6 +473,7 @@ function WatchContent() {
                   <EpisodeButton
                     key={realIndex}
                     index={realIndex}
+                    title={detailQuery.data?.episodeTitles?.[realIndex]}
                     active={realIndex === currentIndex}
                     onClick={() => goEpisode(realIndex)}
                   />
@@ -500,7 +501,7 @@ function WatchContent() {
 }
 
 /** 集数按钮：激活时自动滚动进可视区（长剧列表） */
-function EpisodeButton({ index, active, onClick }: { index: number; active: boolean; onClick: () => void }) {
+function EpisodeButton({ index, title, active, onClick }: { index: number; title?: string; active: boolean; onClick: () => void }) {
   const ref = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -513,7 +514,7 @@ function EpisodeButton({ index, active, onClick }: { index: number; active: bool
       className={cn('btn btn-sm !px-1', active ? 'episode-active' : 'btn-ghost')}
       onClick={onClick}
     >
-      {index + 1}
+      {title || index + 1}
     </button>
   );
 }

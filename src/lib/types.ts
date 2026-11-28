@@ -42,6 +42,8 @@ export interface VideoInfo {
 
 export interface VideoDetail {
   episodes: string[];
+  /** 上游 CMS 返回的剧集名，索引与 episodes 对应；缺失时 UI 回退显示数字 */
+  episodeTitles?: string[];
   videoInfo: VideoInfo;
 }
 
