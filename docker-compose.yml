@@ -10,8 +10,12 @@ services:
     restart: unless-stopped
     ports:
       - "8080:8080"
+    volumes:
+      # 从部署目录只读挂载点播源列表；修改 JSON 后重启容器即可加载
+      - ./LibreTV-SourceList.json:/app/LibreTV-SourceList.json:ro
     # 无状态服务：观看历史在浏览器 IndexedDB、设置在 localStorage，无需挂载卷
     environment:
+      - DEFAULT_SOURCES_FILE=/app/LibreTV-SourceList.json
       # 必填：访问密码（在 .env 中设置，缺失时 compose 启动即报错提醒）
       - PASSWORD=${PASSWORD:?请在 .env 中设置 PASSWORD}
       # 可选：会话/代理签名密钥（多实例部署建议显式设置：openssl rand -hex 32）

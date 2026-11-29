@@ -1,25 +1,45 @@
+import { readFileSync } from 'node:fs';
 import type { SourceConfig } from './types';
 
 /**
- * 部署者通过 DEFAULT_SOURCES 环境变量预置的采集站。
- * 格式为 JSON 数组：[{"name":"源名","url":"https://.../api.php/provide/vod","detail":"https://...","isAdult":false}]
- * 解析失败时告警并整体忽略，不影响站点运行。
+ * 加载部署者预置的点播源。
+ * 优先使用 DEFAULT_SOURCES 环境变量；未配置时读取 DEFAULT_SOURCES_FILE，
+ * 支持 LibreTV-SourceList JSON 对象的 sources 数组或旧式裸数组。
  */
 export function getEnvSources(): SourceConfig[] {
-  const raw = process.env.DEFAULT_SOURCES;
-  if (!raw || !raw.trim()) return [];
+  const envRaw = process.env.DEFAULT_SOURCES;
+  let raw = envRaw?.trim() || '';
+
+  if (!raw) {
+    const filePath = process.env.DEFAULT_SOURCES_FILE || './LibreTV-SourceList.json';
+    try {
+      raw = readFileSync(filePath, 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn('[LibreTV] 点播源文件读取失败：', err instanceof Error ? err.message : err);
+      }
+      return [];
+    }
+    if (!raw.trim()) return [];
+  }
+
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) throw new Error('必须是 JSON 数组');
-    const list: SourceConfig[] = parsed.map((item, i) => {
-      if (typeof item !== 'object' || item === null) {
+    const items = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === 'object' && Array.isArray((parsed as Record<string, unknown>).sources)
+        ? (parsed as { sources: unknown[] }).sources
+        : (() => { throw new Error('必须是 JSON 数组或包含 sources 数组的对象'); })();
+
+    return items.map((item, i) => {
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) {
         throw new Error(`第 ${i + 1} 项不是对象`);
       }
       const { name, url, detail, isAdult } = item as Record<string, unknown>;
       if (typeof name !== 'string' || !name.trim()) {
         throw new Error(`第 ${i + 1} 项缺少 name`);
       }
-      if (typeof url !== 'string' || !/^https?:\/\//.test(url.trim())) {
+      if (typeof url !== 'string' || !/^https?:\/\//i.test(url.trim())) {
         throw new Error(`第 ${i + 1} 项的 url 必须以 http:// 或 https:// 开头`);
       }
       return {
@@ -30,9 +50,8 @@ export function getEnvSources(): SourceConfig[] {
         isAdult: isAdult === true,
       };
     });
-    return list;
   } catch (err) {
-    console.warn('[LibreTV] DEFAULT_SOURCES 解析失败，已忽略：', err instanceof Error ? err.message : err);
+    console.warn('[LibreTV] 点播源配置解析失败，已忽略：', err instanceof Error ? err.message : err);
     return [];
   }
 }
