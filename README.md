@@ -123,6 +123,12 @@ PASSWORD=your-password npm start   # 监听 8080
 | `HTTPS_PROXY` / `HTTP_PROXY` | 否 | 出网代理地址（如 `http://127.0.0.1:7897`）。采集站被 Cloudflare 拦截、或目标站在本地网络不可达时使用；不设置则直连。**系统代理设置（macOS/Windows 系统代理）不会被 Node 继承，必须在此显式配置**，否则表现为「浏览器能访问、服务端请求却 403/超时」 |
 | `NO_PROXY` / `no_proxy` | 否 | 例外列表（逗号分隔），命中的目标直连不走代理。建议把视频 CDN 域名加进来，避免播放流量绕行代理导致卡顿 |
 
+### Cloudflare Workers 出网配置
+
+在托管的 Cloudflare Workers 上部署时，保留 `nodejs_compat`，启用 `global_fetch_strictly_public`，并在 Worker 的运行时环境变量中设置 `LIBRETV_WORKERS_PUBLIC_EGRESS=1`。共用的服务端上游请求使用 Workers 原生 `fetch`，避免 Node TLS 兼容层的 `ALPNProtocols` 错误。
+
+此变量仅可用于**实际连接阶段限制为公网**的部署。`global_fetch_strictly_public` 限制同域请求走 Cloudflare 公网入口，不能替代自托管的出网策略。不要在默认 Wrangler/Miniflare 或允许私网出网的自托管 workerd 上设置此变量；未配置时上游请求会被拒绝。Workers 不支持用 `LIVE_ALLOW_PRIVATE` 访问内网 IPTV；需要此功能时使用 Node.js/Docker 部署。
+
 ## 使用说明
 
 1. **添加点播源**：设置 → 源管理 → 点播源 → 添加 API，填入 Apple CMS 采集站地址（如 `https://example.com/api.php/provide/vod`），可选填详情页地址（部分源需要爬详情页提取播放地址）。
