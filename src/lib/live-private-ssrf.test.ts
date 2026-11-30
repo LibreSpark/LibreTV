@@ -53,9 +53,15 @@ async function rejection(promise: Promise<unknown>): Promise<Error> {
 describe('直播口径的连接层 SSRF 校验 (#980)', () => {
   let server: http.Server;
   let url: string;
+  let savedNoProxy: string | undefined;
 
   beforeEach(async () => {
     delete process.env.LIVE_ALLOW_PRIVATE;
+    // 本组用例专门验证连接层 Agent 的 DNS Rebinding 防线。#992 起只要环境里
+    // 配了 HTTP(S)_PROXY，fetch 就会改用 ProxyAgent，连接层校验整层失效——
+    // 用 NO_PROXY=* 强制直连，避免测试意图被宿主机的代理设置悄悄改写。
+    savedNoProxy = process.env.NO_PROXY;
+    process.env.NO_PROXY = '*';
     server = http.createServer((_req, res) => {
       res.writeHead(200);
       res.end(SECRET);
@@ -67,6 +73,8 @@ describe('直播口径的连接层 SSRF 校验 (#980)', () => {
 
   afterEach(async () => {
     delete process.env.LIVE_ALLOW_PRIVATE;
+    if (savedNoProxy === undefined) delete process.env.NO_PROXY;
+    else process.env.NO_PROXY = savedNoProxy;
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });

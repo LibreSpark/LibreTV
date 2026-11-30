@@ -161,6 +161,14 @@ export async function fetchUpstreamWithMeta(url: string, options: FetchOptions =
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       if (!safeRedirects) {
+        // 这条快捷路径不经过 fetchWithSafeRedirects 的逐跳预检，原本只靠连接层
+        // Agent 兜底。开启出网代理后 ProxyAgent 由代理建立 TCP 连接并解析域名，
+        // 连接层校验整层失效，必须在这里补一次应用层校验，否则代理模式下
+        // 用户可控 URL 可直连内网（#992 跟进）。
+        const verdict = allowPrivate
+          ? await checkLiveUrlAllowed(url)
+          : await checkUpstreamAllowed(url);
+        if (!verdict.ok) throw new Error(`目标地址被拒绝: ${verdict.reason}`);
         try {
           const res = await runWithSSRFProtection({ allowPrivate: connectAllowPrivate }, () =>
             fetch(url, {

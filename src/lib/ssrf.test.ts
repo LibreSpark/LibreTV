@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import http from 'node:http';
 import {
   createUpstreamDispatcher,
@@ -8,6 +8,18 @@ import {
   isValidProxyUrl,
   runWithSSRFProtection,
 } from './ssrf';
+
+// 连接层测试必须直连：#992 起只要宿主机配了 HTTP(S)_PROXY，ProxyAgent 就会
+// 接管连接并跳过 safeLookup/ssrfConnect。用 NO_PROXY=* 固定测试口径。
+let savedNoProxy: string | undefined;
+beforeEach(() => {
+  savedNoProxy = process.env.NO_PROXY;
+  process.env.NO_PROXY = '*';
+});
+afterEach(() => {
+  if (savedNoProxy === undefined) delete process.env.NO_PROXY;
+  else process.env.NO_PROXY = savedNoProxy;
+});
 
 describe('isPrivateIP', () => {
   it.each([
