@@ -284,6 +284,11 @@ export async function runDownloadJob(opts: DownloadJobOptions): Promise<void> {
     throw new Error(describeParseFailure(url, lastErr));
   }
   if (parsed.byterange) throw new Error('该集使用 BYTERANGE 分片，暂不支持下载');
+  // AES-CBC 解密只适用于标准 AES-128；SAMPLE-AES 等方案强行按 AES-CBC 解
+  // 只会得到损坏产物（或密钥加载失败），必须在下载前明确拒绝。
+  if (parsed.aesConf && parsed.aesConf.method !== 'AES-128') {
+    throw new Error(`不支持的加密方式 ${parsed.aesConf.method}（仅支持 AES-128）`);
+  }
 
   const total = parsed.segments.length;
   report(0, total, 'downloading');

@@ -1,10 +1,12 @@
 import { parseM3u8Playlist, type ParsedPlaylist } from './m3u8-parse';
 import {
   buildSegmentCacheKey,
+  hasCachedSegment,
   loadCacheSettings,
   putCachedSegmentResilient,
   enforceQuota,
   ensurePersistentStorage,
+  touchMeta,
   type CacheSettings,
 } from './video-cache';
 
@@ -157,16 +159,14 @@ export class VideoPrefetcher {
   stop(): void {
     this.generation += 1;
     this.abort.abort();
+    this.releaseWaiters();
     this.setState({ state: 'idle', cached: 0, total: 0, bytes: 0 });
   }
 
   /** 播放卡顿（video:waiting）时临时让出带宽；playing / 暂停黄金窗口时解除 */
   setThrottled(value: boolean): void {
     this.throttled = value;
-    if (!value) {
-      const waiters = this.waiters.splice(0);
-      for (const w of waiters) w();
-    }
+    if (!value) this.releaseWaiters();
   }
 
   getStats(): PrefetchStats {
@@ -188,21 +188,23 @@ export class VideoPrefetcher {
     }
   }
 
+  /** 唤醒所有因节流而挂起的 worker；stop / 新 run 也要唤醒，避免旧世代永久悬挂 */
+  private releaseWaiters(): void {
+    const waiters = this.waiters.splice(0);
+    for (const resolve of waiters) resolve();
+  }
+
   private waitForResume(generation: number): Promise<void> {
     if (!this.throttled || generation !== this.generation) return Promise.resolve();
     return new Promise((resolve) => {
-      const check = setInterval(() => {
-        if (!this.throttled || generation !== this.generation) {
-          clearInterval(check);
-          resolve();
-        }
-      }, 500);
+      this.waiters.push(resolve);
     });
   }
 
   private async run(options: PrefetchOptions, settings: CacheSettings, descriptor: RunDescriptor): Promise<void> {
     const generation = ++this.generation;
     this.abort.abort();
+    this.releaseWaiters();
     this.abort = new AbortController();
     this.onProgress = options.onProgress;
     this.descriptor = descriptor;
@@ -269,6 +271,14 @@ export class VideoPrefetcher {
         const task = taskQueue[cursor++];
         if (!task) return;
         const key = buildSegmentCacheKey(task.url);
+        // 窗口重建 / seek / 暂停（horizon=0）都会把早已缓存过的分片重新排进队列。
+        // 命中直接跳过网络；touchMeta 刷新 LRU，避免「命中越多越容易被淘汰」。
+        if (await hasCachedSegment(key)) {
+          void touchMeta(key);
+          cached += 1;
+          this.setState({ state: 'running', cached, total: taskQueue.length, bytes });
+          continue;
+        }
         const started = performance.now();
         try {
           const res = await fetch(task.url, { signal: this.abort.signal, headers: { Accept: '*/*' } });

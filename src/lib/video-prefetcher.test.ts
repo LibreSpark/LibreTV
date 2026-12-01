@@ -172,6 +172,36 @@ describe('VideoPrefetcher.ensure 幂等', () => {
     expect(m3u8Fetches).toHaveBeenCalledTimes(3);
     release();
   });
+
+  it('已缓存分片直接跳过网络，不再重复拉流', async () => {
+    const entries = new Map<string, Response>();
+    const keyOf = (input: string | Request) => (typeof input === 'string' ? input : input.url);
+    vi.stubGlobal('caches', {
+      open: vi.fn(async () => ({
+        match: vi.fn(async (key: string | Request) => entries.get(keyOf(key))),
+        put: vi.fn(async (key: string | Request, value: Response) => { entries.set(keyOf(key), value); }),
+      })),
+      delete: vi.fn(async () => { entries.clear(); }),
+    });
+    for (let i = 1; i <= 3; i++) {
+      entries.set(buildSegmentCacheKey(segUrl(i)), new Response(new ArrayBuffer(16)));
+    }
+    const PLAYLIST_3 = ['#EXTM3U', ...[1, 2, 3].map((n) => `#EXTINF:5,\n${segUrl(n)}`)].join('\n');
+    const segmentFetches = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : (input as Request).url;
+      if (url.includes('.m3u8')) return new Response(PLAYLIST_3, { status: 200 });
+      segmentFetches(url);
+      return new Response(new ArrayBuffer(16), { status: 200 });
+    }));
+
+    const pf = new VideoPrefetcher();
+    pf.ensure({ m3u8Url: M3U8_URL, currentTime: 0, episodeKey: 's:v:0', horizonSeconds: 60, lookBehindSeconds: 0 });
+    await vi.waitFor(() => expect(pf.getStats().state).toBe('done'));
+
+    expect(segmentFetches).not.toHaveBeenCalled();
+    expect(pf.getStats().cached).toBe(3);
+  });
 });
 
 describe('缓存 key 归一（代理形态根相对地址）', () => {

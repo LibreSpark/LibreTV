@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { LookupAddress } from 'node:dns';
+import { BlockList } from 'node:net';
 import { lookup as callbackLookup } from 'node:dns';
 import dns from 'node:dns/promises';
 import { Agent, buildConnector, fetch as undiciFetch, ProxyAgent } from 'undici';
@@ -25,18 +26,49 @@ function toIPv4(ip: string): string | null {
   return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
 }
 
+/**
+ * 用 Node 内置 BlockList 做严谨 CIDR 匹配，避免手写前缀判断漏掉
+ * 100.64–100.127（CGNAT）、0.0.0.0/8、fe80–febf（IPv6 链路本地）这类整段范围。
+ */
+const BLOCKED_NETWORKS = new BlockList();
+for (const [network, prefix, type] of [
+  ['0.0.0.0', 8, 'ipv4'],          // 当前网络
+  ['10.0.0.0', 8, 'ipv4'],         // 私有
+  ['100.64.0.0', 10, 'ipv4'],      // CGNAT（100.64–100.127）
+  ['127.0.0.0', 8, 'ipv4'],        // 回环
+  ['169.254.0.0', 16, 'ipv4'],     // 链路本地 / 云元数据
+  ['172.16.0.0', 12, 'ipv4'],      // 私有
+  ['192.0.0.0', 24, 'ipv4'],       // IETF 协议分配
+  ['192.168.0.0', 16, 'ipv4'],     // 私有
+  ['198.18.0.0', 15, 'ipv4'],      // 基准测试
+  ['224.0.0.0', 4, 'ipv4'],        // 组播
+  ['240.0.0.0', 4, 'ipv4'],        // 保留（含 255.255.255.255）
+  ['::', 128, 'ipv6'],             // 未指定
+  ['::1', 128, 'ipv6'],            // 回环
+  ['fc00::', 7, 'ipv6'],           // 唯一本地地址
+  ['fe80::', 10, 'ipv6'],          // 链路本地（fe80–febf）
+  ['ff00::', 8, 'ipv6'],           // 组播
+] as const) {
+  BLOCKED_NETWORKS.addSubnet(network, prefix, type);
+}
+
+function isBlockedIP(ip: string): boolean {
+  if (ip.includes(':')) {
+    // 全写 / 带前导零的 IPv6 先经 URL 归一化，再尝试还原 IPv4-mapped 形式
+    let normalized = ip;
+    try {
+      normalized = stripBrackets(new URL(`http://[${ip}]/`).hostname);
+    } catch { /* 非法 IPv6 仍交给 BlockList 判断 */ }
+    const mapped = toIPv4(normalized);
+    if (mapped) return BLOCKED_NETWORKS.check(mapped, 'ipv4');
+    return BLOCKED_NETWORKS.check(normalized, 'ipv6');
+  }
+  return BLOCKED_NETWORKS.check(ip, 'ipv4');
+}
+
 /** 判断 IP 是否为私有/回环/链路本地/保留地址（SSRF 防护） */
 export function isPrivateIP(ip: string): boolean {
-  let v = stripBrackets(ip.trim());
-  v = toIPv4(v) ?? v;
-  if (/^(127\.|0\.0\.0\.0$|::1$|::$|fe80:|fc|fd)/i.test(v)) return true;
-  if (v.startsWith('10.')) return true;
-  if (v.startsWith('192.168.')) return true;
-  if (/^172\.(1[6-9]|2\d|3[01])\./.test(v)) return true;
-  if (v.startsWith('169.254.')) return true; // 链路本地（含云元数据 169.254.169.254）
-  if (v.startsWith('100.64.')) return true; // CGNAT
-  if (v.startsWith('192.0.0.')) return true; // 协议分配块
-  return false;
+  return isBlockedIP(stripBrackets(ip.trim()));
 }
 
 const BLOCKED_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0', '::1']);

@@ -31,8 +31,15 @@ describe('isPrivateIP', () => {
     ['172.32.0.1', false],
     ['169.254.169.254', true],
     ['100.64.0.1', true],
+    ['100.65.0.1', true], // CGNAT /10 整段，不止 100.64.*
+    ['100.127.255.254', true],
+    ['100.128.0.1', false], // /10 之外即公网
+    ['0.1.2.3', true], // 0.0.0.0/8 整段
     ['::1', true],
     ['fe80::1', true],
+    ['fe81::1', true], // fe80::/10 整段
+    ['febf::1', true],
+    ['fec0::1', false],
     ['fd00::1', true],
     ['8.8.8.8', false],
     ['1.2.3.4', false],
@@ -51,6 +58,7 @@ describe('isPrivateIP', () => {
     ['[::ffff:808:808]', false], // ::ffff:8.8.8.8 公网
     ['::ffff:8.8.8.8', false],
     ['[::ffff:c0a8:164', true], // 单边括号（异常输入）仍要拦
+    ['0000:0000:0000:0000:0000:ffff:7f00:0001', true], // 全写 + 前导零的 IPv4-mapped
     ['[2606:4700::1111]', false], // 公网 IPv6 不应被误杀
   ])('%s → %s', (ip, expected) => {
     expect(isPrivateIP(ip)).toBe(expected);
