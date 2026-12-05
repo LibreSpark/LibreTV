@@ -34,7 +34,10 @@ export function isPrivateIP(ip: string): boolean {
   if (v.startsWith('192.168.')) return true;
   if (/^172\.(1[6-9]|2\d|3[01])\./.test(v)) return true;
   if (v.startsWith('169.254.')) return true; // 链路本地（含云元数据 169.254.169.254）
-  if (v.startsWith('100.64.')) return true; // CGNAT
+  const shared = /^100\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(v);
+  // RFC 6598: shared IPv4 space is 100.64.0.0/10.
+  if (shared && Number(shared[1]) >= 64 && Number(shared[1]) < 128
+      && Number(shared[2]) <= 255 && Number(shared[3]) <= 255) return true;
   if (v.startsWith('192.0.0.')) return true; // 协议分配块
   return false;
 }
