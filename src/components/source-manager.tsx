@@ -20,7 +20,7 @@ import {
 import { loadCacheSettings, saveCacheSettings, getCacheSummary, clearVideoCache, type CacheSummary } from '@/lib/video-cache';
 import { EmptyState, Spinner } from './states';
 import { useSourceProbe } from './use-source-probe';
-import { allLiveSources, isSourceDisabled, keyBelongsToSubscription, resolveSource, subKeyPrefix, useAppStore } from '@/lib/store';
+import { allLiveSources, isInDisabledSubscription, isSourceDisabled, keyBelongsToSubscription, resolveSource, subKeyPrefix, useAppStore } from '@/lib/store';
 import type { SourceConfig } from '@/lib/types';
 import { useToast } from './toast';
 import { formatRelativeTime, hostnameOf, validateSourceUrl, cn } from '@/lib/utils';
@@ -37,6 +37,7 @@ import {
   type DoubanCategory,
 } from '@/lib/douban-categories';
 import { describeParseStats } from '@/lib/tvbox-parser';
+import { buildTvboxConfig } from '@/lib/tvbox-export';
 
 /**
  * 设置抽屉：顶部两级导航。
@@ -930,7 +931,7 @@ const REFRESH_OPTIONS: DropdownOption[] = [
  * - 订阅：填入远程订阅地址（LibreTV-SourceList JSON、TVBOX 配置 JSON 或接口目录 JSON，
  *   由服务端自动识别），一次拉取点播源与直播源，可随时重新同步；
  * - 自动刷新：每个订阅可单独设周期（默认手动），到期才在打开站点时静默同步；
- * - 分享：把当前点播源 + 直播源导出为同格式 JSON 文件，托管到任意位置即可被他人订阅。
+ * - 分享：「导出数据源」输出 LibreTV 订阅 JSON（全量），「导出 TVBox」输出 TVBox 配置 JSON（已勾选启用的源）。
  */
 function SourceSubscriptions() {
   const store = useAppStore();
@@ -984,14 +985,17 @@ function SourceSubscriptions() {
   } | null>(null);
 
   /**
-   * 发布当前「已勾选启用」的源：只把真正在参与搜索的源发出去
-   * （未勾选的、以及被自动停用的都排除）。注意这与「导出数据源」的全量语义不同。
+   * 当前「已勾选启用」的源：未勾选、自动停用、所属订阅被整体停用的都排除。
+   * 「发布为链接」与「导出 TVBox」共用同一口径；「导出数据源」仍保留全量语义。
    */
-  const publish = async () => {
+  const enabledShareSources = () => {
     const seen = new Set<string>();
     const sources = store.selectedKeys
       .map((key) => resolveSource(store, key))
-      .filter((s): s is SourceConfig => !!s && validateSourceUrl(s.url) && !isSourceDisabled(store, s.key))
+      .filter(
+        (s): s is SourceConfig =>
+          !!s && validateSourceUrl(s.url) && !isSourceDisabled(store, s.key) && !isInDisabledSubscription(store, s.key)
+      )
       .filter((s) => {
         const key = s.url.replace(/\/+$/, '');
         if (seen.has(key)) return false;
@@ -1010,6 +1014,11 @@ function SourceSubscriptions() {
       })
       .map(({ name, url, epg }) => ({ name: name || hostnameOf(url), url, epg }));
 
+    return { sources, liveSources };
+  };
+
+  const publish = async () => {
+    const { sources, liveSources } = enabledShareSources();
     if (sources.length === 0 && liveSources.length === 0) {
       toast('没有已勾选启用的源可发布', 'warning');
       return;
@@ -1067,6 +1076,25 @@ function SourceSubscriptions() {
     toast(`已导出 ${sources.length} 个点播源、${liveSources.length} 个直播源，托管后即可被他人订阅`, 'success');
   };
 
+  /** 把当前已勾选启用的源导出为 TVBox 配置 JSON，可直接粘到 TVBox 订阅地址使用。 */
+  const exportTvbox = () => {
+    const { sources, liveSources } = enabledShareSources();
+    if (sources.length === 0 && liveSources.length === 0) {
+      toast('没有已勾选启用的源可导出为 TVBox 订阅', 'warning');
+      return;
+    }
+
+    const config = buildTvboxConfig({ sources, liveSources });
+    const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `LibreTV-TVBox_${Date.now()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast(`已导出 ${config.sites.length} 个点播源、${config.lives.length} 个直播源为 TVBox 订阅`, 'success');
+  };
+
   const deleteImpact = (url: string) => {
     const prefix = subKeyPrefix(url);
     return {
@@ -1090,6 +1118,14 @@ function SourceSubscriptions() {
               }
             >
               导出数据源
+            </button>
+            <button
+              className="btn-ghost btn-sm"
+              onClick={exportTvbox}
+              disabled={store.selectedKeys.length === 0 && store.liveSelectedUrls.length === 0}
+              title="把当前已勾选启用的源导出为 TVBox 订阅 JSON（点播 type=1，直播 type=0）"
+            >
+              导出 TVBox
             </button>
             <button
               className="btn-ghost btn-sm"
@@ -1155,7 +1191,7 @@ function SourceSubscriptions() {
       {store.subscriptions.length === 0 ? (
         <p className="text-xs text-faint">
           一份订阅可同时下发点播源与直播源，支持 LibreTV 源列表与 TVBOX 配置（仅导入可直接使用的接口，Spider 类站点自动跳过）；
-          「导出数据源」生成的 JSON 托管到任意 URL 即可分享给他人订阅。
+          「导出数据源」生成 LibreTV 订阅 JSON；「导出 TVBox」生成 TVBox 可直接使用的订阅 JSON。
         </p>
       ) : (
         <ul className="space-y-2">
