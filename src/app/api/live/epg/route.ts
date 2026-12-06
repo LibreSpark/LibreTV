@@ -3,6 +3,7 @@ import { guardRequest, jsonError } from '@/lib/api-guard';
 import { checkLiveUrlAllowed } from '@/lib/ssrf';
 import { fetchUpstream } from '@/lib/fetch-utils';
 import { getLiveCache, setLiveCache } from '@/lib/live-cache';
+import { MAX_XMLTV_COMPRESSED_BYTES, readBytesWithLimit } from '@/lib/upstream-limits';
 import { currentAndNext, parseXmltv } from '@/lib/xmltv';
 import type { EpgProgram } from '@/lib/types';
 
@@ -43,7 +44,7 @@ export async function GET(req: Request) {
         return jsonError(`节目单地址请求失败: ${res.status}`, 502);
       }
       // gzip 由 parseXmltv 内识别（fetch 对 .gz 不会自动解压）
-      const buf = Buffer.from(await res.arrayBuffer());
+      const buf = Buffer.from(await readBytesWithLimit(res, MAX_XMLTV_COMPRESSED_BYTES, '节目单'));
       programMap = parseXmltv(buf, WINDOW_MS);
       setLiveCache(key, programMap, CACHE_TTL_MS, buf.byteLength * 2);
     } catch (err) {

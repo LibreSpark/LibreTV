@@ -7,6 +7,8 @@
  * 内容会落在公开可读的粘贴板上——这一点只能靠 UI 明确告知用户，技术上无法规避。
  */
 
+import { fetchUpstream } from './fetch-utils';
+
 export interface PublishResult {
   url: string;
   /** 实际生效的粘贴板名称，便于告知用户「发布到了哪里」 */
@@ -34,11 +36,12 @@ const PUBLISHERS: Publisher[] = [
   {
     name: 'paste.rs',
     run: async (text, signal) => {
-      const res = await fetch('https://paste.rs/', {
+      const res = await fetchUpstream('https://paste.rs/', {
         method: 'POST',
         body: text,
         headers: { 'Content-Type': 'text/plain; charset=utf-8', 'User-Agent': USER_AGENT },
         signal,
+        timeoutMs: TIMEOUT_MS,
       });
       // 201 = 完整写入；206 = 超出服务端体积上限被截断，必须当失败处理，否则会发布出半个 JSON
       if (res.status !== 201) throw new Error(`HTTP ${res.status}`);
@@ -52,11 +55,12 @@ const PUBLISHERS: Publisher[] = [
     run: async (text, signal) => {
       const form = new FormData();
       form.append('file', new Blob([text], { type: 'application/json' }), 'libretv-source-list.json');
-      const res = await fetch('https://0x0.st', {
+      const res = await fetchUpstream('https://0x0.st', {
         method: 'POST',
         body: form,
         headers: { 'User-Agent': USER_AGENT },
         signal,
+        timeoutMs: TIMEOUT_MS,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const url = (await res.text()).trim();

@@ -3,8 +3,12 @@ import { publishSourceList } from './source-list-publish';
 
 /**
  * 发布器单测：多后端依次降级，以及「部分写入」这类必须当失败的边界。
- * fetch 全部 mock，不产生任何真实上传。
+ * fetch 全部 mock，不产生任何真实上传；SSRF 预检也 mock 掉，避免依赖真实 DNS。
  */
+vi.mock('./ssrf', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./ssrf')>();
+  return { ...actual, checkUpstreamAllowed: vi.fn(async () => ({ ok: true } as const)) };
+});
 
 const state = vi.hoisted(() => ({
   pasteRs: { status: 201, body: 'https://paste.rs/abc123' },

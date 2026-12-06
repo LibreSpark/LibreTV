@@ -130,7 +130,10 @@ export async function parseM3u8Playlist(
         const resolution = line.match(/RESOLUTION=(\d+)x(\d+)/);
         pending = {
           bandwidth,
-          height: resolution ? parseInt(resolution[2], 10) : undefined,
+          // 与 quality-probe 同口径：取短边，兼容把宽高写反的源站
+          height: resolution
+            ? Math.min(parseInt(resolution[1], 10), parseInt(resolution[2], 10))
+            : undefined,
         };
         continue;
       }

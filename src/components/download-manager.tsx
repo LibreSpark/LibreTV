@@ -13,6 +13,7 @@ import {
   type DownloadProgress,
 } from '@/lib/m3u8-downloader';
 import { loadDownloadSettings, saveDownloadSettings } from '@/lib/download-settings';
+import { createInvalidSaveTarget, DownloadTargetRegistry } from '@/lib/download-targets';
 import {
   detectSavingCapability,
   pickSaveTarget,
@@ -50,8 +51,8 @@ export interface AddDownloadPayload {
 interface RunningHandle {
   abort: AbortController;
   pause: PauseResumeController;
-  /** 恢复后需要用户重选保存位置时置 false */
-  hasTarget: boolean;
+  /** 当前持有 writer 的保存目标；取消/失败时据此释放文件锁 */
+  target: SaveTarget;
 }
 
 export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
@@ -61,6 +62,11 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
   const [chunkCache, setChunkCache] = useState(true);
   const [proxy, setProxy] = useState(false);
   const running = useRef(new Map<string, RunningHandle>());
+  /**
+   * 排队中、尚未移交给 runDownloadJob 的保存目标。按 taskId 分槽，避免并发入队时
+   * 后一个任务覆盖前一个任务的 FS Access writer。
+   */
+  const targets = useRef(new DownloadTargetRegistry());
   /**
    * 内存聚合任务完成后的保存目标（taskId → target）。只在本组件生命周期内有效：
    * 页面刷新后 Blob 随之丢失，此时「保存到设备」降级为「重新下载」。
@@ -82,32 +88,31 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
     setProxy(loadDownloadSettings().proxy);
   }, []);
 
-  // —— 任务启动：选目标 → runDownloadJob ——
+  /** 释放排队中或已启动但尚未成功交付的保存目标；abort 内部已吞掉「已关闭」异常 */
+  const releaseTarget = useCallback(async (taskId: string, active?: SaveTarget) => {
+    await targets.current.discard(taskId, active);
+  }, []);
+
+  // —— 任务启动：取回排队时选好的目标 → runDownloadJob ——
   const startTask = useCallback(
-    async (entry: DownloadTaskEntry, hasTarget: boolean) => {
+    async (entry: DownloadTaskEntry) => {
       if (running.current.has(entry.id)) return;
+      // 目标在用户手势内选好并按 taskId 排队。取走即移交所有权：成功时由
+      // runDownloadJob close，失败/取消时由本函数或 onCancel abort。
+      const target = targets.current.takePending(entry.id) ?? createInvalidSaveTarget();
       const abort = new AbortController();
       const pause = new PauseResumeController();
-      running.current.set(entry.id, { abort, pause, hasTarget });
-      await updateEntry(entry.id, { status: 'downloading' });
+      running.current.set(entry.id, { abort, pause, target });
+      try {
+        await updateEntry(entry.id, { status: 'downloading' });
+      } catch {
+        await releaseTarget(entry.id, target);
+        running.current.delete(entry.id);
+        scheduleNext();
+        return;
+      }
 
-      // hasTarget=false（刷新恢复/排队恢复）时目标已在手势内由「继续」按钮选好。
-      // 先取出来：完成状态要按目标类型区分「已落盘」与「仅发起下载」（#977）。
-      const preset = (globalThis as unknown as { __dlSaveTarget?: { id: string; target: SaveTarget } }).__dlSaveTarget;
-      const target: SaveTarget = preset?.id === entry.id
-        ? preset.target
-        : {
-            // 目标已失效（页面刷新后句柄消亡）：显式报错引导用户点「继续」重选，
-            // 绝不能静默空写——否则任务会显示完成却产出空文件
-            kind: 'memory',
-            filename: '',
-            write: async () => {
-              throw new Error('保存位置已失效，请点击「继续」重新选择');
-            },
-            close: async () => {},
-            abort: async () => {},
-            savedUrl: () => null,
-          };
+      // 完成状态要按目标类型区分「已落盘」与「仅发起下载」（#977）。
       const savedToDisk = target.kind === 'fs';
 
       // 进度：UI 走本地 state 实时刷新，落库按固定间隔节流。整集动辄上千分片，
@@ -144,6 +149,9 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
 
       void job
         .then(async () => {
+          // runDownloadJob 在 abort 后是「静默返回」而非 reject：这里必须再判一次，
+          // 否则 onCancel 删掉记录后，迟到的完成回调又把任务写回「已完成」。
+          if (abort.signal.aborted) return;
           // 内存聚合的产物留在内存里（不定时 revoke），用户发现浏览器没保存时
           // 可以再点一次「保存到设备」；fs 直写没有可重放的对象。
           if (!savedToDisk && target.savedUrl()) savedTargets.current.set(entry.id, target);
@@ -157,6 +165,9 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
           );
         })
         .catch(async (err: Error) => {
+          // 失败路径必须 abort：pickSaveTarget 已经 getWriter()，不释放会留下
+          // .crswap 临时文件与文件锁（内存模式则残留整集 chunks）。
+          await releaseTarget(entry.id, target);
           if (abort.signal.aborted) return; // 用户取消：状态已在取消处理里写好
           await updateEntry(entry.id, { status: 'error' });
           toast(`《${entry.title}》下载失败：${err.message}`, 'error');
@@ -168,7 +179,7 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
     },
     // scheduleNext 刻意不进依赖：它与 startTask 相互引用，进依赖会让回调每帧重建
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [toast, updateEntry, proxy]
+    [toast, updateEntry, proxy, releaseTarget]
   );
 
   // —— 全局并发调度 ——
@@ -179,12 +190,8 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
       const all = await db.downloads.orderBy('createdAt').toArray();
       const waiting = all.filter((t) => t.status === 'waiting' && !running.current.has(t.id));
       for (const t of waiting.slice(0, MAX_CONCURRENT_DOWNLOADS - runningCount)) {
-        const entry = t;
-        // 队列恢复的任务没有保存目标：以内存目标启动（分片已在本地，写出快）
-        void startTask(
-          { ...entry, format: entry.format },
-          (globalThis as { __dlSaveTarget?: { id: string } }).__dlSaveTarget?.id === entry.id
-        );
+        // 没有登记目标的任务（页面刷新恢复）会走「目标已失效」分支，引导用户点「继续」重选。
+        void startTask({ ...t, format: t.format });
       }
     })();
   }, [startTask]);
@@ -220,10 +227,7 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
         // 用户手势内预选保存目标（FS Access 弹窗必须在手势内）
         try {
           const target = await pickSaveTarget(`${detail.title}.${format.toLowerCase()}`);
-          (globalThis as unknown as { __dlSaveTarget?: { id: string; target: import('@/lib/download-saver').SaveTarget } }).__dlSaveTarget = {
-            id,
-            target,
-          };
+          targets.current.setPending(id, target);
         } catch (err) {
           if (err instanceof Error && err.message.includes('取消')) {
             toast('已取消下载', 'info');
@@ -274,10 +278,7 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
       // 恢复：需要用户手势内重选保存目标（浏览器限制）
       try {
         const target = await pickSaveTarget(`${entry.title}.${entry.format.toLowerCase()}`);
-        (globalThis as unknown as { __dlSaveTarget?: { id: string; target: import('@/lib/download-saver').SaveTarget } }).__dlSaveTarget = {
-          id: entry.id,
-          target,
-        };
+        targets.current.setPending(entry.id, target);
         if (running.current.has(entry.id)) return;
         await updateEntry(entry.id, { status: 'waiting' });
         scheduleNext();
@@ -309,10 +310,9 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
   const onRedownload = async (entry: DownloadTaskEntry) => {
     try {
       const target = await pickSaveTarget(`${entry.title}.${entry.format.toLowerCase()}`);
-      (globalThis as unknown as { __dlSaveTarget?: { id: string; target: SaveTarget } }).__dlSaveTarget = {
-        id: entry.id,
-        target,
-      };
+      targets.current.setPending(entry.id, target);
+      const previous = savedTargets.current.get(entry.id);
+      if (previous) releaseSavedBlob(previous);
       savedTargets.current.delete(entry.id);
       await updateEntry(entry.id, { status: 'waiting', finished: 0 });
       scheduleNext();
@@ -323,8 +323,13 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
   };
 
   const onCancel = async (entry: DownloadTaskEntry) => {
-    running.current.get(entry.id)?.abort.abort();
-    running.current.delete(entry.id);
+    const handle = running.current.get(entry.id);
+    if (handle) {
+      handle.abort.abort();
+      running.current.delete(entry.id);
+    }
+    // 排队中尚未启动的 writer、或正在下载的目标都要释放，否则 .crswap / 文件锁会残留。
+    await releaseTarget(entry.id, handle?.target);
     // 记录删掉就没有地方再触发保存了，内存产物随之释放，避免整集字节悬在页面里
     const pending = savedTargets.current.get(entry.id);
     if (pending) {

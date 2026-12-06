@@ -179,6 +179,9 @@ export function PlayerShell({
   const videoErrorRetryUsedRef = useRef(false);
   // 进度恢复每集只执行一次（MANIFEST_PARSED 可能因代理回退再次触发）
   const restoredRef = useRef(false);
+  // 同集内重建播放链路（广告过滤开关）时用当前播放头覆盖 DB/URL 里的旧进度，
+  // 避免切开关就跳回 ?position= 或 5s 节流前的位置。
+  const restoreOverrideRef = useRef<number | null>(null);
   // 某些 HLS 源在 MANIFEST_PARSED 时 duration 仍未就绪，延迟到媒体元数据可用后恢复
   const restoreCleanupRef = useRef<(() => void) | null>(null);
   // timeupdate 续跑预取的游标：必须按集清零，否则会沿用上一集的时间戳推迟首次续跑
@@ -354,19 +357,14 @@ export function PlayerShell({
     propsRef.current.onEnded?.();
   };
 
-  /**
-   * 初始化/切换 HLS。allowProxyFallback：直连致命网络错误（CORS/防盗链/分片被拒）时，
-   * 自动改走同源 cookie 鉴权的 /api/proxy 重试一次。
-   * 注意：不销毁 ArtPlayer，只销毁并重建 hls，从而保留网页全屏等播放器状态。
-   */
-  const setupHls = (video: HTMLVideoElement, mediaUrl: string, allowProxyFallback: boolean) => {
+  /** mp4/webm 等直链交给原生 video，不经过 hls.js（直播播放器已有同样分支） */
+  const isNativeMediaUrl = (url: string): boolean =>
+    /\.(mp4|m4v|mov|webm|ogv|ogg)(?:[?#]|$)/i.test(url.split(/[?#]/, 1)[0]);
+
+  /** 进度恢复监听：HLS 与原生直链共用，重建链路时只挂一份 */
+  const attachRestoreListeners = (video: HTMLVideoElement, mediaUrl: string): (() => void) => {
     restoreCleanupRef.current?.();
     restoreCleanupRef.current = null;
-    hlsRef.current?.destroy();
-    currentMediaUrlRef.current = mediaUrl;
-    const hls = new Hls(buildHlsConfig());
-    hlsRef.current = hls;
-
     let restoreInFlight = false;
     const restoreAndStart = async () => {
       if (restoredRef.current || restoreInFlight) return;
@@ -378,7 +376,10 @@ export function PlayerShell({
 
       restoreInFlight = true;
       try {
-        const saved = (await propsRef.current.getRestorePosition?.()) ?? 0;
+        // 同集重建（广告过滤开关）时用当前播放头，不用 DB/URL 里的旧位置
+        const override = restoreOverrideRef.current;
+        const saved = override ?? (await propsRef.current.getRestorePosition?.()) ?? 0;
+        if (override !== null) restoreOverrideRef.current = null;
         const currentDuration = artRef.current?.duration || video.duration || duration;
         let prefetchAnchor = video.currentTime;
         if (saved > 10 && Number.isFinite(currentDuration) && saved < currentDuration - 2) {
@@ -389,7 +390,7 @@ export function PlayerShell({
         restoredRef.current = true;
         restoreCleanupRef.current?.();
         restoreCleanupRef.current = null;
-        ensurePrefetch(mediaUrl, prefetchAnchor);
+        if (!isNativeMediaUrl(mediaUrl)) ensurePrefetch(mediaUrl, prefetchAnchor);
         video.play().catch(() => {});
       } catch {
         // IndexedDB 读取失败时不阻塞播放，后续事件仍可再次尝试恢复。
@@ -404,7 +405,32 @@ export function PlayerShell({
     restoreCleanupRef.current = () => {
       restoreEvents.forEach((event) => video.removeEventListener(event, onRestoreEvent));
     };
+    return () => { void restoreAndStart(); };
+  };
 
+  /**
+   * 初始化/切换播放链路。HLS 走 hls.js；mp4/webm 直链走原生 video。
+   * allowProxyFallback：直连致命网络错误（CORS/防盗链/分片被拒）时，
+   * 自动改走同源 cookie 鉴权的 /api/proxy 重试一次。
+   * 注意：不销毁 ArtPlayer，只重建播放链路，从而保留网页全屏等播放器状态。
+   */
+  const setupHls = (video: HTMLVideoElement, mediaUrl: string, allowProxyFallback: boolean) => {
+    restoreCleanupRef.current?.();
+    restoreCleanupRef.current = null;
+    hlsRef.current?.destroy();
+    hlsRef.current = null;
+    currentMediaUrlRef.current = mediaUrl;
+    const triggerRestore = attachRestoreListeners(video, mediaUrl);
+
+    if (isNativeMediaUrl(mediaUrl)) {
+      video.src = mediaUrl;
+      video.load();
+      video.play().catch(() => {});
+      return;
+    }
+
+    const hls = new Hls(buildHlsConfig());
+    hlsRef.current = hls;
     hls.loadSource(mediaUrl);
     hls.attachMedia(video);
 
@@ -415,8 +441,8 @@ export function PlayerShell({
         .map((level) => level.height)
         .filter((h): h is number => typeof h === 'number' && h > 0);
       if (heights.length > 0) reportQuality(Math.max(...heights));
-      // 进度恢复改由 restoreAndStart 处理：duration 未就绪时不消费标记，挂事件重试
-      void restoreAndStart();
+      // 进度恢复复用媒体事件那套：duration 未就绪时不消费标记，挂事件重试
+      triggerRestore();
     });
     // 播放链路恢复（FRAG_LOADED / MANIFEST_PARSED）：静默窗外清零连续失败计数
     hls.on(Hls.Events.FRAG_LOADED, () => recoveryRef.current?.markHealthy());
@@ -478,8 +504,12 @@ export function PlayerShell({
   };
 
   /** 换集：重置每集状态并切换到新 HLS 源（不重建 ArtPlayer）。 */
-  const loadEpisode = (targetUrl: string) => {
+  const loadEpisode = (targetUrl: string, restorePosition?: number) => {
     if (!targetUrl) return;
+    // 未传覆盖值即清掉上一次的临时位置，避免跨集误用
+    restoreOverrideRef.current = typeof restorePosition === 'number' && Number.isFinite(restorePosition)
+      ? restorePosition
+      : null;
     mediaHealthyRef.current = true;
     playbackStartedRef.current = false;
     videoErrorRetryUsedRef.current = false;
@@ -1056,9 +1086,14 @@ export function PlayerShell({
   const firstAdFilterRef = useRef(true);
   useEffect(() => {
     if (firstAdFilterRef.current) { firstAdFilterRef.current = false; return; }
-    if (artRef.current && hlsRef.current) {
+    if (artRef.current) {
+      // 先把当前播放头落库（5s 节流可能还没写），再用它覆盖 DB/URL 里的旧位置；
       // 用当前实际媒体地址：代理回退生效时切广告过滤不应跳回直连形式
-      loadEpisode(currentMediaUrlRef.current || propsRef.current.url);
+      const current = artRef.current.currentTime;
+      if (typeof current === 'number' && Number.isFinite(current)) {
+        propsRef.current.onTimeUpdate?.(current, artRef.current.duration);
+      }
+      loadEpisode(currentMediaUrlRef.current || propsRef.current.url, current);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [adFilter]);
