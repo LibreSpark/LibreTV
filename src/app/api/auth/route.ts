@@ -11,8 +11,7 @@ export async function POST(req: Request) {
     );
   }
 
-  const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.headers.get('x-real-ip') || 'unknown';
-  if (!checkRateLimit(ip)) {
+  if (!checkRateLimit()) {
     return NextResponse.json(
       { success: false, error: '尝试次数过多，请 10 分钟后再试' },
       { status: 429 }
@@ -31,7 +30,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ success: false, error: '密码错误' }, { status: 401 });
   }
 
-  clearRateLimit(ip);
+  clearRateLimit();
   const { token, expiresAt } = signSession();
   const res = NextResponse.json({ success: true });
   // Cookie Secure 策略：COOKIE_SECURE 环境变量显式覆盖；否则按 x-forwarded-proto 推导。
