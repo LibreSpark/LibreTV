@@ -1,4 +1,0 @@
-allowBuilds:
-  esbuild: true
-shamefullyHoist: true
-strictPeerDependencies: false
