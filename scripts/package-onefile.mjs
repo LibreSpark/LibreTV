@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 
 const ROOT_DIR = process.cwd();
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
-const TARGET_FILE = 'libretv-standalone.cjs';
+const TARGET_FILE = 'libretv.js';
 const TARGET_PATH = path.join(DIST_DIR, TARGET_FILE);
 
 function packageOnefile() {

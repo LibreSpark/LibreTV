@@ -7,7 +7,7 @@ import { execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 
 const INPUT_DIR = path.resolve("dist/standalone");
-const OUTPUT_FILE = path.resolve("dist/libretv-standalone.cjs");
+const OUTPUT_FILE = path.resolve("dist/libretv.js");
 
 async function bundle() {
   const serverFile = path.join(INPUT_DIR, "server.js");

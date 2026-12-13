@@ -21,7 +21,7 @@ const defaultTarget = path.resolve(
   __dirname,
   '..',
   'dist',
-  'libretv-standalone.cjs'
+  'libretv.js'
 );
 
 const target = path.resolve(process.argv[2] || defaultTarget);
