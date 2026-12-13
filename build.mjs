@@ -18,6 +18,11 @@ const STEPS = [
     args: ['scripts/inject-env.cjs'],
   },
   {
+    name: '压缩单文件产物',
+    cmd: 'node',
+    args: ['scripts/minify-js.js'],
+  },
+  {
     name: '打包单文件产物',
     cmd: 'node',
     args: ['scripts/package-onefile.mjs'],

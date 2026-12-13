@@ -39,6 +39,7 @@
     "gulp": "^5.0.1",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.15",
+    "terser": "^5.51.4",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"
   },
