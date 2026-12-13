@@ -31,7 +31,7 @@ function walkFiles(dir, predicate) {
 
 function buildStandalone() {
   logStep('构建 standalone 产物');
-  execFileSync('pnpm', ['run', 'build'], {
+  execFileSync('npm', ['run', 'build'], {
     cwd: ROOT_DIR,
     stdio: 'inherit',
     env: {
