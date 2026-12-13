@@ -93,6 +93,28 @@ PASSWORD=your-password PORT=8080 node server.js
 
 包内是 Next.js standalone 产物（`server.js` + `public` + 静态资源 + 运行时依赖），**与 CPU 架构无关**，x86_64 / arm64 / armv7 都能跑，适合用不了 Docker 的设备（如 ARMv7 路由器）。环境变量与 Docker 部署一致（`PASSWORD`、`PORT` 等），需要 Node 18+；包内不含 `sharp`（本项目不开图片优化，封面走代理原图）。
 
+### 单文件预构建包
+
+[Releases](https://github.com/LibreSpark/LibreTV/releases) 附一个单文件包 `libretv-<版本>-onefile.tar.gz`，跟上面运行方式是一样的：
+
+```bash
+# 版本号替换为 Releases 中的实际版本（也可用 /api/status 返回的 version 核对）
+VER="<版本>"
+# 这里可选创建目录
+# mkdir -p libretv
+tar -xzf "libretv-${VER}-onefile.tar.gz"
+# 若你创建了目录请运行以下命令
+# tar -xzf "libretv-${VER}-onefile.tar.gz" -C libretv
+# cd libretv
+PASSWORD=your-password PORT=8080 node libretv.js
+```
+
+> 不传 `PORT` 时监听 **3000**（standalone 的 `server.js` 默认值），与 Docker 镜像内的 8080 不同，按需显式指定即可。
+
+包内是 Next.js onefile 产物（仅 `libretv.js`），同 standalone，**与 CPU 架构无关**，x86_64 / arm64 / armv7 都能跑，适合用不了 Docker 的设备（如 ARMv7 路由器）。环境变量与 Docker 部署一致（`PASSWORD`、`PORT` 等），需要 Node 18+；包内不含 `sharp`（本项目不开图片优化，封面走代理原图）。
+
+此文件支持读取文件所在目录里的 `.env`，因此你也可以直接配置 `.env` 文件也行。
+
 ### 手动运行
 
 ```bash
