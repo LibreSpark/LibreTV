@@ -48,7 +48,7 @@ jobs:
       
       # 免上传不需要的文件
       - name: 清除不需要的文件
-        working-directory: .next/standalone
+        working-directory: dist
         run: rm -rf standalone libretv-standalone.cjs
 
       - name: 上传构建产物
