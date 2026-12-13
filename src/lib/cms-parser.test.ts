@@ -88,6 +88,13 @@ describe('extractM3u8FromText', () => {
     const text = '正片$https://cdn.com/x/index.m3u8 更多';
     expect(extractM3u8FromText(text)).toEqual(['https://cdn.com/x/index.m3u8']);
   });
+
+  it('保留 m3u8 链接上的鉴权查询串', () => {
+    const text = '正片$https://cdn.com/x/index.m3u8?token=abc&exp=1700000000 更多';
+    expect(extractM3u8FromText(text)).toEqual([
+      'https://cdn.com/x/index.m3u8?token=abc&exp=1700000000',
+    ]);
+  });
 });
 
 describe('parseDetail', () => {
@@ -132,6 +139,12 @@ describe('parseDetailPageHtml', () => {
     const html = '$https://vip.ffzy.com/20231101/12345_abcdef/index.m3u8';
     const detail = parseDetailPageHtml(html, source);
     expect(detail.episodes).toContain('https://vip.ffzy.com/20231101/12345_abcdef/index.m3u8');
+  });
+
+  it('详情页带鉴权查询串的 m3u8 不被截断', () => {
+    const html = '<script>player={"url":"$https://cdn/ep.m3u8?token=abc&exp=1700000000"}</script>';
+    const detail = parseDetailPageHtml(html, source);
+    expect(detail.episodes).toEqual(['https://cdn/ep.m3u8?token=abc&exp=1700000000']);
   });
 });
 
