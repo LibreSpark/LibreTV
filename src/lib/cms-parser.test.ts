@@ -88,6 +88,38 @@ describe('extractM3u8FromText', () => {
     const text = '正片$https://cdn.com/x/index.m3u8 更多';
     expect(extractM3u8FromText(text)).toEqual(['https://cdn.com/x/index.m3u8']);
   });
+
+  it('保留 m3u8 链接上的鉴权查询串', () => {
+    const text = '正片$https://cdn.com/x/index.m3u8?token=abc&exp=1700000000 更多';
+    expect(extractM3u8FromText(text)).toEqual([
+      'https://cdn.com/x/index.m3u8?token=abc&exp=1700000000',
+    ]);
+  });
+
+  it('查询串遇到 HTML 标签或中文标点即截止，不吞后续内容', () => {
+    expect(extractM3u8FromText('<p>播放：$https://a.com/1.m3u8?token=abc</p>')).toEqual([
+      'https://a.com/1.m3u8?token=abc',
+    ]);
+    expect(extractM3u8FromText('播放地址$https://a.com/1.m3u8?token=abc。')).toEqual([
+      'https://a.com/1.m3u8?token=abc',
+    ]);
+  });
+
+  it('中文标点分隔的多条签名链接不会被合并', () => {
+    const text = '$https://a.com/1.m3u8?token=1，$https://b.com/2.m3u8?token=2';
+    expect(extractM3u8FromText(text)).toEqual([
+      'https://a.com/1.m3u8?token=1',
+      'https://b.com/2.m3u8?token=2',
+    ]);
+  });
+
+  it('# 分集分隔符不会把后一集吞进前一集', () => {
+    const text = '第1集$https://a.com/1.m3u8?token=1#第2集$https://b.com/2.m3u8?token=2';
+    expect(extractM3u8FromText(text)).toEqual([
+      'https://a.com/1.m3u8?token=1',
+      'https://b.com/2.m3u8?token=2',
+    ]);
+  });
 });
 
 describe('parseDetail', () => {
@@ -132,6 +164,18 @@ describe('parseDetailPageHtml', () => {
     const html = '$https://vip.ffzy.com/20231101/12345_abcdef/index.m3u8';
     const detail = parseDetailPageHtml(html, source);
     expect(detail.episodes).toContain('https://vip.ffzy.com/20231101/12345_abcdef/index.m3u8');
+  });
+
+  it('详情页带鉴权查询串的 m3u8 不被截断', () => {
+    const html = '<script>player={"url":"$https://cdn/ep.m3u8?token=abc&exp=1700000000"}</script>';
+    const detail = parseDetailPageHtml(html, source);
+    expect(detail.episodes).toEqual(['https://cdn/ep.m3u8?token=abc&exp=1700000000']);
+  });
+
+  it('详情页查询串后紧跟 HTML 标签时只保留查询串', () => {
+    const html = '<p>播放：$https://a.com/1.m3u8?token=abc</p>';
+    const detail = parseDetailPageHtml(html, source);
+    expect(detail.episodes).toEqual(['https://a.com/1.m3u8?token=abc']);
   });
 });
 
