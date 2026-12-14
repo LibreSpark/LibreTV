@@ -5,7 +5,7 @@ import type { SearchResultItem, VideoDetail } from './types';
  * 与旧版 js/api.js 逻辑对齐，迁移为纯函数以便单元测试。
  */
 
-const M3U8_PATTERN = /\$https?:\/\/[^"'\s]+?\.m3u8/g;
+const M3U8_PATTERN = /\$https?:\/\/[^"'\s]+?\.m3u8(?:[?#][^"'\s]*)?/g;
 
 const UA_HEADERS = {
   'User-Agent':
@@ -123,7 +123,7 @@ export function parseDetailPageHtml(
   source: { key: string; name: string; url: string }
 ): VideoDetail {
   // 先尝试通用模式，再尝试非凡影视的日期哈希特征路径
-  let matches = html.match(/\$(https?:\/\/[^"'\s]+?\.m3u8)/g) || [];
+  let matches = html.match(/\$(https?:\/\/[^"'\s]+?\.m3u8(?:[?#][^"'\s]*)?)/g) || [];
   if (matches.length === 0) {
     matches = html.match(/\$(https?:\/\/[^"'\s]+?\/\d{8}\/\d+_[a-f0-9]+\/index\.m3u8)/g) || [];
   }
