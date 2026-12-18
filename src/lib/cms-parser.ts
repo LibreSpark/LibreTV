@@ -22,6 +22,18 @@ export function cmsRequestHeaders(): Record<string, string> {
   return { ...UA_HEADERS };
 }
 
+/**
+ * 解析 CMS JSON 文本，保住大整数 ID。
+ *
+ * 有的源 vod_id 是 18 位（如 629547627293179909），超出 Number 安全整数范围，
+ * JSON.parse 会把它舍成 629547627293179900，detail 拿错 id 就查不到。
+ * 这里先把「键: 16 位以上整数」的值改成带引号的字符串，再 JSON.parse。
+ */
+export function parseCmsJson(text: string): unknown {
+  const safe = text.replace(/("(?:[^"\\]|\\.)*")\s*:\s*(-?\d{16,})(?=\s*[,}\]])/g, '$1:"$2"');
+  return JSON.parse(safe);
+}
+
 /** 搜索响应 → 统一结果列表 */
 export function parseSearchList(
   data: unknown,
