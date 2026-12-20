@@ -4,7 +4,7 @@ import {
   parseMp4VideoResolution,
   parseTsVideoResolution,
 } from './codec-parse';
-import { cmsRequestHeaders, parseDetail, parseDetailPageHtml } from './cms-parser';
+import { cmsRequestHeaders, parseCmsJson, parseDetail, parseDetailPageHtml } from './cms-parser';
 import { fetchUpstream } from './fetch-utils';
 import { inferHeightFromBitrate } from './quality';
 import { checkUpstreamAllowed } from './ssrf';
@@ -280,7 +280,7 @@ async function fetchEpisodes(source: SourceConfig, id: string, signal: AbortSign
   const res = await fetchUpstream(api, { timeoutMs: 6000, headers: cmsRequestHeaders(), signal });
   if (res.ok) {
     try {
-      const detail = parseDetail(await res.json(), source);
+      const detail = parseDetail(parseCmsJson(await res.text()), source);
       if (detail.episodes.length > 0) return detail.episodes;
     } catch {
       // 列表接口无内容 → 继续尝试详情页

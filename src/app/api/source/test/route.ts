@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { guardRequest } from '@/lib/api-guard';
 import { checkUpstreamAllowed } from '@/lib/ssrf';
 import { fetchUpstream } from '@/lib/fetch-utils';
-import { parseSearchList } from '@/lib/cms-parser';
+import { parseCmsJson, parseSearchList } from '@/lib/cms-parser';
 
 export const runtime = 'nodejs';
 
@@ -37,7 +37,7 @@ export async function POST(req: Request) {
     if (!res.ok) {
       return NextResponse.json({ ok: false, ms, error: `HTTP ${res.status}` });
     }
-    const data = await res.json();
+    const data = parseCmsJson(await res.text());
     const list = parseSearchList(data, { key: 'test', name: 'test', url });
     return NextResponse.json({ ok: true, ms, count: list.length });
   } catch (err) {
