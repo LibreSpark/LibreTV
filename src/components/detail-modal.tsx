@@ -135,8 +135,10 @@ export function DetailModal({ item, onClose }: { item: SearchResultItem | null; 
       <div
         ref={panelRef}
         tabIndex={-1}
-        // 手机：贴底全宽底部面板（顶部圆角 + 安全区）；平板/桌面：居中弹窗
-        className="bg-surface-raised rounded-t-2xl sm:rounded-xl w-full max-w-3xl shadow-2xl animate-slide-up outline-none max-h-[92dvh] sm:max-h-none flex flex-col"
+        // 手机：贴底全宽底部面板（顶部圆角 + 安全区）；平板/桌面：居中弹窗。
+        // 高度用父容器的 92%，不用 dvh：部分 Android 内嵌 WebView 会把 dvh 解析为 0，
+        // max-height 变成 0 后整个弹窗内容不可见（与设置抽屉同一个坑）。
+        className="bg-surface-raised rounded-t-2xl sm:rounded-xl w-full max-w-3xl shadow-2xl animate-slide-up outline-none max-h-[92%] sm:max-h-none flex flex-col"
         role="dialog"
         aria-modal="true"
         aria-label={`${item.name} 详情`}

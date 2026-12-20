@@ -231,9 +231,12 @@ export function Drawer({
           // 小屏底部抽屉：占下半屏、贴底、顶部圆角，留出上半屏给画面
           mobileSheet &&
             'max-lg:inset-x-0 max-lg:top-auto max-lg:bottom-0 max-lg:h-auto max-lg:max-h-[60vh] max-lg:max-w-none max-lg:rounded-t-xl max-lg:border-t max-lg:border-l-0 max-lg:pb-[env(safe-area-inset-bottom)]',
-          // 近全屏底部面板：单列设置项在手机上需要完整高度可用
+          /* 近全屏底部面板：单列设置项在手机上需要完整高度可用。
+             高度取父容器的 92%（父级 fixed inset-0，高度是确定的），不用 dvh：
+             部分 Android 内嵌 WebView（实测华为 WebView 114）把 dvh 解析为 0，
+             面板会塌成 0 高——只剩遮罩，设置内容整块不可见。 */
           mobileFull &&
-            'max-lg:inset-x-0 max-lg:top-auto max-lg:bottom-0 max-lg:h-[92dvh] max-lg:max-h-[92dvh] max-lg:max-w-none max-lg:rounded-t-xl max-lg:border-t max-lg:border-l-0 max-lg:pb-[env(safe-area-inset-bottom)]',
+            'max-lg:inset-x-0 max-lg:top-auto max-lg:bottom-0 max-lg:h-[92%] max-lg:max-h-[92%] max-lg:max-w-none max-lg:rounded-t-xl max-lg:border-t max-lg:border-l-0 max-lg:pb-[env(safe-area-inset-bottom)]',
           entered
             ? 'translate-x-0 max-lg:translate-y-0'
             : cn('translate-x-full', (mobileSheet || mobileFull) && 'max-lg:translate-x-0 max-lg:translate-y-full')
