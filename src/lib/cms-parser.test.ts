@@ -7,6 +7,7 @@ import {
   isAdultContent,
   isRelevant,
   normalizeTitle,
+  parseCmsJson,
   parseDetail,
   parseDetailPageHtml,
   parseSearchList,
@@ -43,6 +44,29 @@ describe('parseSearchList', () => {
     // 部分源站无结果时返回 list: null（或缺失），按空结果兼容
     expect(parseSearchList({ list: null }, source)).toEqual([]);
     expect(parseSearchList({}, source)).toEqual([]);
+  });
+});
+
+describe('parseCmsJson', () => {
+  it('16 位以上大整数 ID 以字符串保留，不被 JS Number 截断', () => {
+    const text = '{"list":[{"vod_id":629547627293179909,"vod_name":"超能一家人"}]}';
+    const data = parseCmsJson(text) as { list: Array<{ vod_id: unknown }> };
+    // 直接 JSON.parse 会变成 629547627293179900
+    expect(data.list[0].vod_id).toBe('629547627293179909');
+  });
+
+  it('大整数经 parseSearchList 后 vodId 精确，可原样回查详情', () => {
+    const text = '{"list":[{"vod_id":629547627293179909,"vod_name":"超能一家人"}]}';
+    const items = parseSearchList(parseCmsJson(text), source);
+    expect(items[0].vodId).toBe('629547627293179909');
+  });
+
+  it('短数字与字符串内数字不受影响', () => {
+    const text = '{"list":[{"vod_id":123,"vod_score":7.5,"vod_content":"编号 629547627293179909 不应被改写"}]}';
+    const data = parseCmsJson(text) as { list: Array<Record<string, unknown>> };
+    expect(data.list[0].vod_id).toBe(123);
+    expect(data.list[0].vod_score).toBe(7.5);
+    expect(data.list[0].vod_content).toBe('编号 629547627293179909 不应被改写');
   });
 });
 
