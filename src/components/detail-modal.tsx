@@ -6,6 +6,7 @@ import { api } from '@/lib/client-api';
 import type { SearchResultItem, VideoDetail } from '@/lib/types';
 import { buildWatchUrl } from '@/lib/utils';
 import { formatRemarks } from '@/lib/remarks';
+import { episodeTooltip, getEpisodeLabels, hasLongEpisodeLabels } from '@/lib/episode-labels';
 import { SmartImage } from './smart-image';
 import { useAppStore, resolveSource } from '@/lib/store';
 import { useToast } from './toast';
@@ -91,6 +92,8 @@ export function DetailModal({ item, onClose }: { item: SearchResultItem | null; 
   if (!item) return null;
 
   const episodes = detail ? (reversed ? [...detail.episodes].reverse() : detail.episodes) : [];
+  const labels = detail ? getEpisodeLabels(detail.episodes, detail.episodeItems) : [];
+  const longLabels = hasLongEpisodeLabels(labels);
   const info = detail?.videoInfo;
 
   const play = (index: number) => {
@@ -220,16 +223,23 @@ export function DetailModal({ item, onClose }: { item: SearchResultItem | null; 
                       复制链接
                     </button>
                   </div>
-                  <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-7 gap-2 max-h-[40vh] overflow-y-auto scrollbar-thin pr-1">
+                  <div
+                    className={cn(
+                      'grid gap-2 max-h-[40vh] overflow-y-auto scrollbar-thin pr-1',
+                      longLabels ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4' : 'grid-cols-4 sm:grid-cols-5 md:grid-cols-7'
+                    )}
+                  >
                     {episodes.map((_, i) => {
                       const realIndex = reversed ? detail.episodes.length - 1 - i : i;
+                      const label = labels[realIndex] ?? String(realIndex + 1);
                       return (
                         <button
                           key={realIndex}
-                          className="btn-ghost btn-sm !px-1 text-center"
+                          className="btn-ghost btn-sm !px-1 text-center truncate"
                           onClick={() => play(realIndex)}
+                          title={episodeTooltip(label, realIndex)}
                         >
-                          {realIndex + 1}
+                          {label}
                         </button>
                       );
                     })}

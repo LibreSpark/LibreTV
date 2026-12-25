@@ -40,8 +40,17 @@ export interface VideoInfo {
   sourceUrl?: string;
 }
 
+export interface Episode {
+  /** 播放地址 */
+  url: string;
+  /** 源站集名（如「第20261217期上」）；缺失时前端回退为序号 */
+  name?: string;
+}
+
 export interface VideoDetail {
   episodes: string[];
+  /** 与 episodes 一一对应的分集元数据（含源站集名），用于兼容旧接口 */
+  episodeItems?: Episode[];
   videoInfo: VideoInfo;
 }
 

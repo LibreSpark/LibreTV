@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  extractEpisodeItemsFromPlayUrl,
   extractEpisodesFromPlayUrl,
   extractM3u8FromText,
   filterAdultResults,
@@ -67,6 +68,40 @@ describe('parseCmsJson', () => {
     expect(data.list[0].vod_id).toBe(123);
     expect(data.list[0].vod_score).toBe(7.5);
     expect(data.list[0].vod_content).toBe('编号 629547627293179909 不应被改写');
+  });
+});
+
+describe('extractEpisodeItemsFromPlayUrl', () => {
+  it('保留 $ 前的源站集名，无集名时省略 name', () => {
+    const play =
+      '第20261217期上$https://cdn/1.m3u8#第20261217期下$https://cdn/2.m3u8#$https://cdn/3.m3u8';
+    expect(extractEpisodeItemsFromPlayUrl(play)).toEqual([
+      { name: '第20261217期上', url: 'https://cdn/1.m3u8' },
+      { name: '第20261217期下', url: 'https://cdn/2.m3u8' },
+      { url: 'https://cdn/3.m3u8' },
+    ]);
+  });
+
+  it('选择 m3u8 线路时一并保留该线路的集名', () => {
+    const play =
+      'HD中字$https://vip.lzcdn2.com/share/abc$$$HD中字$https://vip.lzcdn2.com/20220329/1012_e9be6a92/index.m3u8';
+    expect(extractEpisodeItemsFromPlayUrl(play)).toEqual([
+      { name: 'HD中字', url: 'https://vip.lzcdn2.com/20220329/1012_e9be6a92/index.m3u8' },
+    ]);
+  });
+
+  it('过滤无 URL 或非 http 的集', () => {
+    const play = '第01集$#第02集$ftp://x#第03集$https://cdn/a3.m3u8';
+    expect(extractEpisodeItemsFromPlayUrl(play)).toEqual([
+      { name: '第03集', url: 'https://cdn/a3.m3u8' },
+    ]);
+  });
+
+  it('URL 内再含 $（如签名参数）时不被截断，集名去首尾空白', () => {
+    const play = ' 第1期上 $ https://cdn/a.m3u8?auth=foo$bar ';
+    expect(extractEpisodeItemsFromPlayUrl(play)).toEqual([
+      { name: '第1期上', url: 'https://cdn/a.m3u8?auth=foo$bar' },
+    ]);
   });
 });
 
@@ -156,6 +191,10 @@ describe('parseDetail', () => {
     };
     const detail = parseDetail(data, source);
     expect(detail.episodes).toHaveLength(2);
+    expect(detail.episodeItems).toEqual([
+      { name: '第1集', url: 'https://cdn/1.m3u8' },
+      { name: '第2集', url: 'https://cdn/2.m3u8' },
+    ]);
     expect(detail.videoInfo.title).toBe('三体');
     expect(detail.videoInfo.sourceName).toBe('测试源');
   });
@@ -164,6 +203,7 @@ describe('parseDetail', () => {
     const data = { list: [{ vod_name: 'X', vod_content: '$https://cdn/fall.m3u8' }] };
     const detail = parseDetail(data, source);
     expect(detail.episodes).toEqual(['https://cdn/fall.m3u8']);
+    expect(detail.episodeItems).toEqual([{ url: 'https://cdn/fall.m3u8' }]);
   });
 
   it('空列表抛错', () => {
@@ -180,6 +220,10 @@ describe('parseDetailPageHtml', () => {
       <script>player_cc={"url":"$https://cdn/ep1.m3u8"}</script>`;
     const detail = parseDetailPageHtml(html, source);
     expect(detail.episodes).toEqual(['https://cdn/ep1.m3u8', 'https://cdn/ep2.m3u8']);
+    expect(detail.episodeItems).toEqual([
+      { url: 'https://cdn/ep1.m3u8' },
+      { url: 'https://cdn/ep2.m3u8' },
+    ]);
     expect(detail.videoInfo.title).toBe('庆余年');
     expect(detail.videoInfo.desc).toBe('简介 内容');
   });
