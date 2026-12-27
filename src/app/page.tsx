@@ -15,7 +15,15 @@ import { cn, formatDisableTtl, validateSourceUrl } from '@/lib/utils';
 import { useToast } from '@/components/toast';
 import { EmptyState } from '@/components/states';
 import { Icon } from '@/components/icon';
+import { Dropdown } from '@/components/dropdown';
 import { SiteFooter } from '@/components/site-footer';
+import {
+  applySearchFilters,
+  buildFilterOptions,
+  DEFAULT_SEARCH_FILTERS,
+  hasActiveSearchFilters,
+  type SearchFilterState,
+} from '@/lib/search-filters';
 
 /**
  * 首页：搜索（URL ?s= 驱动，可后退/分享）+ 豆瓣推荐。
@@ -172,10 +180,19 @@ function HomeContent() {
   // 跨源同名聚合：同名影片合并为一张卡片，展开后可选择具体来源
   const groups = useMemo(() => aggregateResults(list), [list]);
 
-  // 分批渲染：新一次搜索（groups 变化）时重置回首批
+  // 结果级筛选：纯客户端过滤聚合分组，流式结果与缓存均不受影响
+  const [filters, setFilters] = useState<SearchFilterState>(DEFAULT_SEARCH_FILTERS);
+  useEffect(() => setFilters(DEFAULT_SEARCH_FILTERS), [urlQuery]);
+  const filterOptions = useMemo(() => buildFilterOptions(groups, querySources), [groups, querySources]);
+  const filteredGroups = useMemo(() => applySearchFilters(groups, filters), [groups, filters]);
+  const filtersActive = hasActiveSearchFilters(filters);
+  const updateFilter = <K extends keyof SearchFilterState>(key: K, value: SearchFilterState[K]) =>
+    setFilters((prev) => ({ ...prev, [key]: value }));
+
+  // 分批渲染：新一次搜索或筛选条件变化（结果集变化）时重置回首批
   const [visibleCount, setVisibleCount] = useState(RESULT_PAGE_SIZE);
-  const visibleGroups = useMemo(() => groups.slice(0, visibleCount), [groups, visibleCount]);
-  useEffect(() => setVisibleCount(RESULT_PAGE_SIZE), [groups]);
+  const visibleGroups = useMemo(() => filteredGroups.slice(0, visibleCount), [filteredGroups, visibleCount]);
+  useEffect(() => setVisibleCount(RESULT_PAGE_SIZE), [filteredGroups]);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -307,7 +324,10 @@ function HomeContent() {
                 ) : (
                   searchQuery.data && (
                     <span className="text-faint">
-                      （{groups.length} 部影片 · {list.length} 条结果{failures.length > 0 && `，${failures.length} 个源失败`}）
+                      （
+                      {filtersActive ? `显示 ${filteredGroups.length} / ${groups.length} 部影片` : `${groups.length} 部影片`}
+                      {' · '}
+                      {list.length} 条结果{failures.length > 0 && `，${failures.length} 个源失败`}）
                     </span>
                   )
                 )}
@@ -342,27 +362,164 @@ function HomeContent() {
 
             {querySources.length === 0 ? (
               <NoSourceGuide hasSources={customAPIs.length > 0 || envSources.length > 0} />
-            ) : list.length > 0 ? (
+            ) : groups.length > 0 ? (
               <>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-start">
-                  {visibleGroups.map((group) => (
-                    <AggregatedCard
-                      key={group.key}
-                      group={group}
-                      sources={querySources}
-                      onOpen={(item) => setDetailItem(item)}
+                {/* 结果级筛选条：胶囊标签 + 短文案，生效维度高亮显示实际值，排序独立靠右 */}
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 pb-3 mb-4 border-b border-line/60">
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1 text-xs shrink-0 mr-0.5',
+                      filtersActive ? 'text-accent' : 'text-faint'
+                    )}
+                    title="筛选"
+                  >
+                    <Icon name="filter" className="w-3.5 h-3.5" />
+                    <span className="sr-only sm:not-sr-only">筛选</span>
+                  </span>
+                  {filterOptions.sources.length > 1 && (
+                    <Dropdown
+                      ariaLabel="按点播源筛选"
+                      align="auto"
+                      variant="pill"
+                      placeholder="来源"
+                      highlight={filters.source !== 'all'}
+                      className="min-w-[3rem] sm:min-w-[4.25rem] max-w-[9rem]"
+                      value={filters.source}
+                      onChange={(v) => updateFilter('source', v)}
+                      options={[
+                        { value: 'all', label: '全部来源' },
+                        ...filterOptions.sources.map((o) => ({
+                          value: o.value,
+                          label: o.label,
+                          hint: `${o.count} 部`,
+                          hintInline: true,
+                        })),
+                      ]}
                     />
-                  ))}
-                </div>
-                {groups.length > visibleCount && (
-                  <div className="flex justify-center mt-4">
-                    <button
-                      className="btn-ghost btn-sm"
-                      onClick={() => setVisibleCount((v) => v + RESULT_PAGE_SIZE)}
-                    >
-                      加载更多（还有 {groups.length - visibleCount} 部）
-                    </button>
+                  )}
+                  {filterOptions.years.length > 0 && (
+                    <Dropdown
+                      ariaLabel="按年份筛选"
+                      align="auto"
+                      variant="pill"
+                      placeholder="年份"
+                      highlight={filters.year !== 'all'}
+                      className="min-w-[3rem] sm:min-w-[4.25rem] max-w-[7rem]"
+                      value={filters.year}
+                      onChange={(v) => updateFilter('year', v)}
+                      options={[
+                        { value: 'all', label: '全部年份' },
+                        ...filterOptions.years.map((o) => ({
+                          value: o.value,
+                          label: o.label,
+                          hint: `${o.count} 部`,
+                          hintInline: true,
+                        })),
+                      ]}
+                    />
+                  )}
+                  {filterOptions.types.length > 0 && (
+                    <Dropdown
+                      ariaLabel="按类型筛选"
+                      align="auto"
+                      variant="pill"
+                      placeholder="类型"
+                      highlight={filters.typeName !== 'all'}
+                      className="min-w-[3rem] sm:min-w-[4.25rem] max-w-[8rem]"
+                      value={filters.typeName}
+                      onChange={(v) => updateFilter('typeName', v)}
+                      options={[
+                        { value: 'all', label: '全部类型' },
+                        ...filterOptions.types.map((o) => ({
+                          value: o.value,
+                          label: o.label,
+                          hint: `${o.count} 部`,
+                          hintInline: true,
+                        })),
+                      ]}
+                    />
+                  )}
+                  <Dropdown
+                    ariaLabel="按完结状态筛选"
+                    align="auto"
+                    variant="pill"
+                    placeholder="状态"
+                    highlight={filters.status !== 'all'}
+                    className="min-w-[3rem] sm:min-w-[4.25rem] max-w-[7rem]"
+                    value={filters.status}
+                    onChange={(v) => updateFilter('status', v as SearchFilterState['status'])}
+                    options={[
+                      { value: 'all', label: '全部状态' },
+                      { value: 'completed', label: '已完结' },
+                      { value: 'ongoing', label: '连载中' },
+                    ]}
+                  />
+                  <div className="flex items-center gap-1.5 sm:ml-auto">
+                    <span className="hidden sm:block w-px h-4 bg-line mr-1" aria-hidden />
+                    <Dropdown
+                      ariaLabel="结果排序"
+                      align="auto"
+                      variant="pill"
+                      placeholder="排序"
+                      highlight={filters.sort !== 'default'}
+                      className="min-w-[3rem] sm:min-w-[4.25rem] max-w-[7rem]"
+                      value={filters.sort}
+                      onChange={(v) => updateFilter('sort', v as SearchFilterState['sort'])}
+                      options={[
+                        { value: 'default', label: '默认排序' },
+                        { value: 'year', label: '年份最新' },
+                        { value: 'episodes', label: '集数最多' },
+                      ]}
+                    />
+                    {filtersActive && (
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1 rounded-full border border-line bg-chip/70 px-2.5 py-1 text-xs text-faint hover:bg-hover hover:text-content transition-colors"
+                        onClick={() => setFilters(DEFAULT_SEARCH_FILTERS)}
+                        title="清除所有筛选条件"
+                      >
+                        <Icon name="close" className="w-3 h-3" />
+                        清除
+                      </button>
+                    )}
                   </div>
+                </div>
+
+                {filteredGroups.length > 0 ? (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-start">
+                      {visibleGroups.map((group) => (
+                        <AggregatedCard
+                          key={group.key}
+                          group={group}
+                          sources={querySources}
+                          onOpen={(item) => setDetailItem(item)}
+                        />
+                      ))}
+                    </div>
+                    {filteredGroups.length > visibleCount && (
+                      <div className="flex justify-center mt-4">
+                        <button
+                          className="btn-ghost btn-sm"
+                          onClick={() => setVisibleCount((v) => v + RESULT_PAGE_SIZE)}
+                        >
+                          加载更多（还有 {filteredGroups.length - visibleCount} 部）
+                        </button>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <EmptyState
+                    icon="search"
+                    title="没有符合筛选条件的结果"
+                    description="试试放宽筛选条件或重置筛选"
+                    action={
+                      <button className="btn-primary btn-sm" onClick={() => setFilters(DEFAULT_SEARCH_FILTERS)}>
+                        重置筛选
+                      </button>
+                    }
+                    className="!py-16"
+                  />
                 )}
               </>
             ) : isSearching ? (
