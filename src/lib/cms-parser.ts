@@ -1,4 +1,4 @@
-import type { SearchResultItem, VideoDetail } from './types';
+import type { Episode, SearchResultItem, VideoDetail } from './types';
 
 /**
  * Apple CMS（苹果CMS）资源站响应解析
@@ -69,6 +69,15 @@ export function parseSearchList(
  * 真实 m3u8 在后面的线路里，因此优先取包含 m3u8 直链的线路；均无 m3u8 时回退第一条。
  */
 export function extractEpisodesFromPlayUrl(playUrl: string): string[] {
+  return extractEpisodeItemsFromPlayUrl(playUrl).map((episode) => episode.url);
+}
+
+/**
+ * 从 vod_play_url 中提取分集地址与源站集名。
+ * 与 extractEpisodesFromPlayUrl 共用同一套线路选择逻辑；`$` 前的文本作为集名保留，
+ * 为空时前端回退为序号。
+ */
+export function extractEpisodeItemsFromPlayUrl(playUrl: string): Episode[] {
   if (!playUrl) return [];
   const groups = playUrl
     .split('$$$')
@@ -76,14 +85,23 @@ export function extractEpisodesFromPlayUrl(playUrl: string): string[] {
       group
         .split('#')
         .map((ep) => {
-          const parts = ep.split('$');
-          return parts.length > 1 ? parts[1] : '';
+          const separator = ep.indexOf('$');
+          if (separator < 0) return null;
+          const name = ep.slice(0, separator).trim();
+          const url = ep.slice(separator + 1).trim();
+          if (!url.startsWith('http://') && !url.startsWith('https://')) return null;
+          return { url, ...(name ? { name } : {}) };
         })
-        .filter((url) => url.startsWith('http://') || url.startsWith('https://'))
+        .filter((ep): ep is Episode => ep !== null)
     )
     .filter((eps) => eps.length > 0);
   if (groups.length === 0) return [];
-  return groups.find((eps) => eps.some((url) => url.includes('.m3u8'))) ?? groups[0];
+  return groups.find((eps) => eps.some((ep) => ep.url.includes('.m3u8'))) ?? groups[0];
+}
+
+/** 把纯 URL 数组包装成 Episode[]（旧接口/HTML 兜底时使用） */
+function toEpisodeItems(urls: string[]): Episode[] {
+  return urls.map((url) => ({ url }));
 }
 
 /** 从简介文本中兜底提取 m3u8 链接 */
@@ -104,12 +122,14 @@ export function parseDetail(
     throw new Error('获取到的详情内容无效');
   }
   const vod = d.list[0];
-  let episodes = extractEpisodesFromPlayUrl(String(vod.vod_play_url ?? ''));
-  if (episodes.length === 0) {
-    episodes = extractM3u8FromText(String(vod.vod_content ?? ''));
+  let episodeItems = extractEpisodeItemsFromPlayUrl(String(vod.vod_play_url ?? ''));
+  if (episodeItems.length === 0) {
+    episodeItems = toEpisodeItems(extractM3u8FromText(String(vod.vod_content ?? '')));
   }
+  const episodes = episodeItems.map((episode) => episode.url);
   return {
     episodes,
+    episodeItems,
     videoInfo: {
       title: str(vod.vod_name),
       cover: str(vod.vod_pic),
@@ -159,6 +179,7 @@ export function parseDetailPageHtml(
 
   return {
     episodes,
+    episodeItems: toEpisodeItems(episodes),
     videoInfo: {
       title: titleMatch ? titleMatch[1].trim() : undefined,
       desc: descMatch ? descMatch[1].replace(/<[^>]+>/g, ' ').trim() : undefined,

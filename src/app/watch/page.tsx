@@ -41,6 +41,7 @@ import {
   db,
 } from '@/lib/db';
 import { cn, formatTime } from '@/lib/utils';
+import { episodeTooltip, getEpisodeLabels, hasLongEpisodeLabels } from '@/lib/episode-labels';
 
 /**
  * 播放页（唯一入口，替代旧版 watch.html → player.html 跳转链）。
@@ -119,6 +120,11 @@ function WatchContent() {
   });
 
   const episodes = useMemo(() => detailQuery.data?.episodes ?? [], [detailQuery.data]);
+  const episodeLabels = useMemo(
+    () => getEpisodeLabels(episodes, detailQuery.data?.episodeItems),
+    [episodes, detailQuery.data?.episodeItems]
+  );
+  const longEpisodeLabels = useMemo(() => hasLongEpisodeLabels(episodeLabels), [episodeLabels]);
   const videoTitle = titleParam || detailQuery.data?.videoInfo?.title || '未知视频';
 
   // 当前播放地址：优先取剧集列表中的当前集，其次直连 URL 参数
@@ -293,9 +299,12 @@ function WatchContent() {
           <HomeButton />
           <div className="min-w-0">
             <h1 className="text-sm font-medium text-content truncate">{videoTitle}</h1>
-            <p className="text-xs text-faint">
+            <p className="text-xs text-faint truncate">
               {source.name}
-              {episodes.length > 0 && ` · 第 ${currentIndex + 1}/${episodes.length} 集`}
+              {episodes.length > 0 &&
+                (episodeLabels[currentIndex] && episodeLabels[currentIndex] !== String(currentIndex + 1)
+                  ? ` · ${episodeLabels[currentIndex]}（${currentIndex + 1}/${episodes.length}）`
+                  : ` · 第 ${currentIndex + 1}/${episodes.length} 集`)}
             </p>
           </div>
           <div className="ml-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -468,11 +477,19 @@ function WatchContent() {
                 <EmptyState variant="plain" title={detailQuery.isError ? '获取剧集失败' : '暂无剧集信息'} />
               )
             ) : (
-              <div className="grid grid-cols-6 sm:grid-cols-8 lg:grid-cols-4 gap-1.5 max-h-[65vh] overflow-y-auto scrollbar-thin pr-1">
+              <div
+                className={cn(
+                  'grid gap-1.5 max-h-[65vh] overflow-y-auto scrollbar-thin pr-1',
+                  longEpisodeLabels
+                    ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-2'
+                    : 'grid-cols-6 sm:grid-cols-8 lg:grid-cols-4'
+                )}
+              >
                 {orderedEpisodes.map((realIndex) => (
                   <EpisodeButton
                     key={realIndex}
                     index={realIndex}
+                    label={episodeLabels[realIndex] ?? String(realIndex + 1)}
                     active={realIndex === currentIndex}
                     onClick={() => goEpisode(realIndex)}
                   />
@@ -499,8 +516,18 @@ function WatchContent() {
   );
 }
 
-/** 集数按钮：激活时自动滚动进可视区（长剧列表） */
-function EpisodeButton({ index, active, onClick }: { index: number; active: boolean; onClick: () => void }) {
+/** 集数按钮：激活时自动滚动进可视区（长剧列表）；优先展示源站集名 */
+function EpisodeButton({
+  index,
+  label,
+  active,
+  onClick,
+}: {
+  index: number;
+  label: string;
+  active: boolean;
+  onClick: () => void;
+}) {
   const ref = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -510,10 +537,11 @@ function EpisodeButton({ index, active, onClick }: { index: number; active: bool
   return (
     <button
       ref={ref}
-      className={cn('btn btn-sm !px-1', active ? 'episode-active' : 'btn-ghost')}
+      className={cn('btn btn-sm !px-1.5 text-center truncate', active ? 'episode-active' : 'btn-ghost')}
+      title={episodeTooltip(label, index)}
       onClick={onClick}
     >
-      {index + 1}
+      {label}
     </button>
   );
 }
