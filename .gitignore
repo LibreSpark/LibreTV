@@ -7,6 +7,9 @@ out/
 vitest-results.json
 *.log
 
+# standalone 和 onefile 文件夹
+dist/
+
 # AI 工具产物（本机会话/缓存数据，不入库）
 .mimosa/
 .zcode/
