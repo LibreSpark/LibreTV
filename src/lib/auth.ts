@@ -76,36 +76,23 @@ export function sessionFromCookieHeader(cookieHeader: string | null): boolean {
   return false;
 }
 
-// —— 登录速率限制（内存实现，单实例部署足够；多实例可换 Redis） ——
-
-const attemptMap = new Map<string, { count: number; resetAt: number }>();
+// LibreTV uses a single site password. Limit attempts against that password per
+// process, rather than trusting a client-supplied identity from forwarded headers.
+let loginWindow: { count: number; resetAt: number } | undefined;
 const MAX_ATTEMPTS = 10;
 const WINDOW_MS = 10 * 60 * 1000;
 
-export function checkRateLimit(ip: string): boolean {
+export function checkRateLimit(): boolean {
   const now = Date.now();
-  const entry = attemptMap.get(ip);
-  if (!entry || now > entry.resetAt) {
-    attemptMap.set(ip, { count: 1, resetAt: now + WINDOW_MS });
+  if (!loginWindow || now >= loginWindow.resetAt) {
+    loginWindow = { count: 1, resetAt: now + WINDOW_MS };
     return true;
   }
-  if (entry.count >= MAX_ATTEMPTS) return false;
-  entry.count += 1;
+  if (loginWindow.count >= MAX_ATTEMPTS) return false;
+  loginWindow.count += 1;
   return true;
 }
 
-export function clearRateLimit(ip: string): void {
-  attemptMap.delete(ip);
-}
-
-// 定期清理过期限流记录，避免长期运行下 Map 膨胀
-if (typeof setInterval === 'function') {
-  const timer = setInterval(() => {
-    const now = Date.now();
-    for (const [ip, entry] of attemptMap) {
-      if (now > entry.resetAt) attemptMap.delete(ip);
-    }
-  }, 60 * 1000);
-  // 不阻止 Node 进程退出
-  if (typeof timer.unref === 'function') timer.unref();
+export function clearRateLimit(): void {
+  loginWindow = undefined;
 }

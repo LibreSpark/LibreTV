@@ -98,30 +98,29 @@ describe('sessionFromCookieHeader', () => {
 
 describe('checkRateLimit', () => {
   afterEach(() => {
-    clearRateLimit('1.2.3.4');
-    clearRateLimit('5.6.7.8');
+    clearRateLimit();
+    vi.useRealTimers();
   });
 
-  it('窗口内允许 MAX_ATTEMPTS 次后拒绝', () => {
-    clearRateLimit('1.2.3.4');
-    for (let i = 0; i < 10; i++) {
-      expect(checkRateLimit('1.2.3.4')).toBe(true);
-    }
-    expect(checkRateLimit('1.2.3.4')).toBe(false);
+  it('限制同一个站点密码的尝试次数', () => {
+    for (let i = 0; i < 10; i++) expect(checkRateLimit()).toBe(true);
+    expect(checkRateLimit()).toBe(false);
   });
 
-  it('不同 IP 互不影响', () => {
-    expect(checkRateLimit('5.6.7.8')).toBe(true);
-    // 耗尽 1.2.3.4 不影响 5.6.7.8
-    for (let i = 0; i < 11; i++) checkRateLimit('1.2.3.4');
-    expect(checkRateLimit('5.6.7.8')).toBe(true);
+  it('窗口到期后恢复，拒绝请求不会延长窗口', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    for (let i = 0; i < 10; i++) expect(checkRateLimit()).toBe(true);
+    vi.setSystemTime(599_999);
+    expect(checkRateLimit()).toBe(false);
+    vi.setSystemTime(600_000);
+    expect(checkRateLimit()).toBe(true);
   });
 
-  it('clearRateLimit 解除限制', () => {
-    clearRateLimit('1.2.3.4');
-    for (let i = 0; i < 11; i++) checkRateLimit('1.2.3.4');
-    expect(checkRateLimit('1.2.3.4')).toBe(false);
-    clearRateLimit('1.2.3.4');
-    expect(checkRateLimit('1.2.3.4')).toBe(true);
+  it('认证成功后可以清空计数', () => {
+    expect(checkRateLimit()).toBe(true);
+    clearRateLimit();
+    for (let i = 0; i < 10; i++) expect(checkRateLimit()).toBe(true);
+    expect(checkRateLimit()).toBe(false);
   });
 });
