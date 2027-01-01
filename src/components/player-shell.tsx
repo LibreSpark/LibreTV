@@ -30,6 +30,13 @@ import {
   DESKTOP_CONTROL_HIDE_MS,
   TOUCH_CONTROL_HIDE_MS,
 } from '@/lib/control-hide';
+import {
+  CastPanel,
+  loadSavedDevice,
+  saveDevice,
+  type CastSession,
+  type CastStatusInfo,
+} from '@/components/cast-panel';
 
 /** 片段时间统一保留 1 位小数：与面板展示保持一致，避免浮点尾巴 */
 const round1 = (v: number) => Math.round(v * 10) / 10;
@@ -145,6 +152,10 @@ export function PlayerShell({
   const volumeBoostRef = useRef<VolumeBoostHandle | null>(null);
   const [error, setError] = useState('');
   const [hint, setHint] = useState('');
+  // 投屏：电视独立播放，这里只记「投到哪台设备」和电视回报的状态
+  const [castOpen, setCastOpen] = useState(false);
+  const [castSession, setCastSession] = useState<CastSession | null>(null);
+  const [castStatus, setCastStatus] = useState<CastStatusInfo | null>(null);
   // 起播前的品牌占位图（沿用旧版 nomedia 素材），实际开始播放后隐藏
   const [showPoster, setShowPoster] = useState(true);
   const hintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -603,6 +614,17 @@ export function PlayerShell({
           tooltip: '下一集 (Alt+→)',
           click: () => {
             if (propsRef.current.hasNextEpisode) propsRef.current.onNextEpisode?.();
+          },
+        },
+        {
+          // 投屏：手机浏览器碰不到电视，点击后由服务端代发 DLNA 指令
+          name: 'cast',
+          index: 13,
+          position: 'left',
+          html: '<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24"><path fill="currentColor" d="M1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11zm20-7H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/></svg>',
+          tooltip: '投屏到电视',
+          click: () => {
+            void castButtonRef.current();
           },
         },
       ],
@@ -1098,6 +1120,106 @@ export function PlayerShell({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [adFilter]);
 
+  // —— 投屏 ——
+  // 投屏是「一次性指令 + 电视自己播」：手机不再跟电视的状态联动，
+  // 换集/关页面都不影响电视，这里只在本地记下投到了哪台设备、以及电视回报的状态。
+  const castPlay = async (device: { host: string; name: string }) => {
+    const res = await fetch('/api/cast', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'play',
+        host: device.host,
+        url: propsRef.current.url,
+        title: propsRef.current.title,
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) throw new Error(data.error || '投屏失败');
+    // 同一条流别在手机和电视上同时拉
+    artRef.current?.pause();
+    saveDevice(device);
+    setCastSession({ host: device.host, name: device.name });
+    setCastStatus(null);
+    showHint(`已投屏到 ${device.name || device.host}`);
+  };
+
+  // 控制栏按钮：记得上次的电视就直接投，投不出去才开面板（重新发现）
+  const castHandleButton = async () => {
+    if (castSession) {
+      setCastOpen(true);
+      return;
+    }
+    const saved = loadSavedDevice();
+    if (!saved) {
+      setCastOpen(true);
+      return;
+    }
+    try {
+      await castPlay(saved);
+    } catch {
+      setCastOpen(true);
+    }
+  };
+  const castButtonRef = useRef(castHandleButton);
+  castButtonRef.current = castHandleButton;
+
+  const castControl = async (command: 'play' | 'pause' | 'stop') => {
+    if (!castSession) return;
+    try {
+      const res = await fetch('/api/cast', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'control', host: castSession.host, command }),
+      });
+      if (!res.ok) throw new Error('遥控失败');
+      if (command === 'stop') {
+        setCastSession(null);
+        setCastStatus(null);
+        showHint('已停止投屏');
+        return;
+      }
+      setCastStatus((prev) => ({
+        state: command === 'pause' ? 'PAUSED_PLAYBACK' : 'PLAYING',
+        position: prev?.position ?? 0,
+        duration: prev?.duration ?? 0,
+      }));
+    } catch {
+      showHint('遥控失败，电视可能已关机');
+    }
+  };
+
+  // 投屏期间低频轮询电视进度：只用于面板上显示，不参与本地播放
+  const castHost = castSession?.host;
+  useEffect(() => {
+    if (!castHost) return;
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const res = await fetch('/api/cast', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'status', host: castHost }),
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as CastStatusInfo;
+        if (cancelled) return;
+        setCastStatus(data);
+        if (data.state === 'STOPPED' || data.state === 'NO_MEDIA_PRESENT') {
+          setCastSession(null);
+        }
+      } catch {
+        /* 电视缓冲/切片时偶尔查不到，忽略 */
+      }
+    };
+    void tick();
+    const timer = setInterval(tick, 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [castHost]);
+
   return (
     <div className="relative w-full h-full">
       <div ref={containerRef} className="w-full h-full" style={{ WebkitTouchCallout: 'none' }} />
@@ -1167,6 +1289,23 @@ export function PlayerShell({
           自动连播已开启
         </div>
       )}
+      {castSession && !castOpen && (
+        <button
+          type="button"
+          className="absolute top-4 right-3 z-10 rounded-full bg-black/70 px-3 py-1.5 text-xs text-white transition-colors hover:bg-black/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          onClick={() => setCastOpen(true)}
+        >
+          投屏中 · {castSession.name || castSession.host}
+        </button>
+      )}
+      <CastPanel
+        open={castOpen}
+        casting={castSession}
+        status={castStatus}
+        onClose={() => setCastOpen(false)}
+        onCast={castPlay}
+        onControl={castControl}
+      />
     </div>
   );
 }
